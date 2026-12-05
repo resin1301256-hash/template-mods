@@ -3,7 +3,6 @@ on: [push, workflow_dispatch]
 
 jobs:
   build:
-    uses: geode-sdk/build-geode-mod/.github/workflows/build.yml@v3
+    uses: geode-sdk/build-geode-mod/.github/workflows/build.yml@v2
     with:
-      root: default
-      platform: win
+      working-directory: default
