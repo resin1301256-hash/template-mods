@@ -5,4 +5,5 @@ jobs:
   build:
     uses: geode-sdk/build-geode-mod/.github/workflows/build.yml@v3
     with:
-      working-directory: default
+      root: default
+      platform: win
