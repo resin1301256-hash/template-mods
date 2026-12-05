@@ -1,117 +1,178 @@
-{%- if comments -%}
-/**
- * Include the Geode headers.
- */
-{% endif -%}
 #include <Geode/Geode.hpp>
-{% if comments %}
-/**
- * Brings cocos2d and all Geode namespaces to the current scope.
- */
-{%- endif %}
+#include <Geode/modify/PlayLayer.hpp>
+#include <Geode/modify/UILayer.hpp>
+#include <vector>
+
 using namespace geode::prelude;
-{% if comments %}
-/**
- * `$modify` lets you extend and modify GD's classes.
- * To hook a function in Geode, simply $modify the class
- * and write a new function definition with the signature of
- * the function you want to hook.
- *
- * Here we use the overloaded `$modify` macro to set our own class name,
- * so that we can use it for button callbacks.
- *
- * Notice the header being included, you *must* include the header for
- * the class you are modifying, or you will get a compile error.
- *
- * Another way you could do this is like this:
- *
- * struct MyMenuLayer : Modify<MyMenuLayer, MenuLayer> {};
- */
-{%- endif %}
-#include <Geode/modify/MenuLayer.hpp>
-class $modify(MyMenuLayer, MenuLayer) {
-{%- if comments %}
-	/**
-	 * Typically classes in GD are initialized using the `init` function, (though not always!),
-	 * so here we use it to add our own button to the bottom menu.
-	 *
-	 * Note that for all hooks, your signature has to *match exactly*,
-	 * `void init()` would not place a hook!
-	*/
-{%- endif %}
-	bool init() {
-{%- if comments %}
-		/**
-		 * We call the original init function so that the
-		 * original class is properly initialized.
-		 */
-{%- endif %}
-		if (!MenuLayer::init()) {
-			return false;
-		}
-{% if comments %}
-		/**
-		 * You can use methods from the `geode::log` namespace to log messages to the console,
-		 * being useful for debugging and such. See this page for more info about logging:
-		 * https://docs.geode-sdk.org/tutorials/logging
-		*/
-{%- endif %}
-		log::debug("Hello from my MenuLayer::init hook! This layer has {} children.", this->getChildrenCount());
-{% if comments %}
-		/**
-		 * See this page for more info about buttons
-		 * https://docs.geode-sdk.org/tutorials/buttons
-		*/
-{%- endif %}
-		auto myButton = CCMenuItemSpriteExtra::create(
-			CCSprite::createWithSpriteFrameName("GJ_likeBtn_001.png"),
-			this,
-{%- if comments %}
-			/**
-			 * Here we use the name we set earlier for our modify class.
-			*/
-{%- endif %}
-			menu_selector(MyMenuLayer::onMyButton)
-		);
-{% if comments %}
-		/**
-		 * Here we access the `bottom-menu` node by its ID, and add our button to it.
-		 * Node IDs are a Geode feature, see this page for more info about it:
-		 * https://docs.geode-sdk.org/tutorials/nodetree
-		*/
-{%- endif %}
-		auto menu = this->getChildByID("bottom-menu");
-		menu->addChild(myButton);
-{% if comments %}
-		/**
-		 * The `_spr` string literal operator just prefixes the string with
-		 * your mod id followed by a slash. This is good practice for setting your own node ids.
-		*/
-{%- endif %}
-		myButton->setID("my-button"_spr);
-{% if comments %}
-		/**
-		 * We update the layout of the menu to ensure that our button is properly placed.
-		 * This is yet another Geode feature, see this page for more info about it:
-		 * https://docs.geode-sdk.org/tutorials/layouts
-		*/
-{%- endif %}
-		menu->updateLayout();
-{% if comments %}
-		/**
-		 * We return `true` to indicate that the class was properly initialized.
-		 */
-{%- endif %}
-		return true;
-	}
-{% if comments %}
-	/**
-	 * This is the callback function for the button we created earlier.
-	 * The signature for button callbacks must always be the same,
-	 * return type `void` and taking a `CCObject*`.
-	*/
-{%- endif %}
-	void onMyButton(CCObject*) {
-		FLAlertLayer::create("Geode", "Hello from my custom mod!", "OK")->show();
-	}
+
+struct Bullet {
+    CCSprite* sprite;
+    CCPoint pos;
+};
+
+struct BlackHole {
+    CCSprite* sprite;
+    CCPoint pos;
+    float timer;
+};
+
+class $modify(GodModePlayLayer, PlayLayer) {
+    struct Fields {
+        bool isGiant = false;
+        std::vector<Bullet> bullets;
+        std::vector<BlackHole> blackHoles;
+    };
+
+    void destroyOrFlingObject(GameObject* obj, CCPoint sourcePos, bool fling) {
+        if (!obj || obj->m_isDisabled) return;
+
+        obj->m_isDisabled = true;
+        obj->setHasNoEffects(true);
+
+        if (fling) {
+            CCPoint dir = ccpNormalize(ccpSub(obj->getPosition(), sourcePos));
+            if (dir.x == 0 && dir.y == 0) dir = ccp(1, 1);
+            
+            auto move = CCMoveBy::create(0.8f, ccpMult(dir, 800.0f));
+            auto rotate = CCRotateBy::create(0.8f, 720.0f);
+            auto hide = CCHide::create();
+            obj->runAction(CCSequence::create(CCSpawn::create(move, rotate, nullptr), hide, nullptr));
+        } else {
+            obj->setVisible(false);
+        }
+    }
+
+    void spawnExplosion(CCPoint pos, ccColor4F color) {
+        auto particles = CCParticleExplosion::create();
+        particles->setPosition(pos);
+        particles->setStartColor(color);
+        particles->setEndColor(ccc4f(0.1f, 0.1f, 0.1f, 0.0f));
+        particles->setLife(0.4f);
+        particles->setTotalParticles(30);
+        particles->setAutoRemoveOnFinish(true);
+        m_objectLayer->addChild(particles, 100);
+    }
+
+    void fireBullet() {
+        auto sprite = CCSprite::createWithSpriteFrameName("fireball_01_001.png");
+        if (!sprite) sprite = CCSprite::create("square.png");
+        
+        CCPoint startPos = m_player1->getPosition();
+        sprite->setPosition(startPos);
+        sprite->setScale(1.2f);
+        sprite->setColor(ccc3(255, 100, 0));
+        m_objectLayer->addChild(sprite, 50);
+
+        m_fields->bullets.push_back({sprite, startPos});
+        FMODAudioEngine::sharedEngine()->playEffect("shoot01.ogg");
+    }
+
+    void toggleGiant() {
+        m_fields->isGiant = !m_fields->isGiant;
+        float targetScale = m_fields->isGiant ? 3.0f : 1.0f;
+        
+        m_player1->runAction(CCScaleTo::create(0.25f, targetScale));
+        FMODAudioEngine::sharedEngine()->playEffect("explode_11.ogg");
+        spawnExplosion(m_player1->getPosition(), ccc4f(1.0f, 0.8f, 0.0f, 1.0f));
+    }
+
+    void spawnBlackHole() {
+        auto sprite = CCSprite::createWithSpriteFrameName("portal_01_front_001.png");
+        if (!sprite) sprite = CCSprite::create("square.png");
+
+        CCPoint holePos = ccpAdd(m_player1->getPosition(), ccp(180.0f, 20.0f));
+        sprite->setPosition(holePos);
+        sprite->setColor(ccc3(20, 0, 40));
+        sprite->setScale(2.5f);
+        sprite->runAction(CCRepeatForever::create(CCRotateBy::create(1.0f, -720.0f)));
+        m_objectLayer->addChild(sprite, 60);
+
+        m_fields->blackHoles.push_back({sprite, holePos, 2.0f});
+        FMODAudioEngine::sharedEngine()->playEffect("magic_01.ogg");
+    }
+
+    void postUpdate(float dt) {
+        PlayLayer::postUpdate(dt);
+        if (!m_player1 || !m_objects) return;
+
+        CCPoint playerPos = m_player1->getPosition();
+
+        // 1. Гигант (K / Л)
+        if (m_fields->isGiant) {
+            for (auto* obj : CCArrayExt<GameObject*>(m_objects)) {
+                if (!obj->m_isDisabled && ccpDistance(playerPos, obj->getPosition()) < 85.0f) {
+                    destroyOrFlingObject(obj, playerPos, true);
+                }
+            }
+        }
+
+        // 2. Пули (L / Д)
+        for (int i = m_fields->bullets.size() - 1; i >= 0; --i) {
+            auto& b = m_fields->bullets[i];
+            b.pos.x += 1200.0f * dt;
+            b.sprite->setPosition(b.pos);
+
+            bool hit = false;
+            for (auto* obj : CCArrayExt<GameObject*>(m_objects)) {
+                if (!obj->m_isDisabled && ccpDistance(b.pos, obj->getPosition()) < 25.0f) {
+                    hit = true;
+                    break;
+                }
+            }
+
+            if (hit || b.pos.x > playerPos.x + 800.0f) {
+                if (hit) {
+                    FMODAudioEngine::sharedEngine()->playEffect("explode_11.ogg");
+                    spawnExplosion(b.pos, ccc4f(1.0f, 0.4f, 0.0f, 1.0f));
+                    for (auto* obj : CCArrayExt<GameObject*>(m_objects)) {
+                        if (!obj->m_isDisabled && ccpDistance(b.pos, obj->getPosition()) <= 150.0f) {
+                            destroyOrFlingObject(obj, b.pos, false);
+                        }
+                    }
+                }
+                b.sprite->removeFromParent();
+                m_fields->bullets.erase(m_fields->bullets.begin() + i);
+            }
+        }
+
+        // 3. Чёрная дыра (J / О)
+        for (int i = m_fields->blackHoles.size() - 1; i >= 0; --i) {
+            auto& bh = m_fields->blackHoles[i];
+            bh.timer -= dt;
+
+            for (auto* obj : CCArrayExt<GameObject*>(m_objects)) {
+                if (!obj->m_isDisabled) {
+                    float dist = ccpDistance(bh.pos, obj->getPosition());
+                    if (dist < 260.0f) {
+                        CCPoint pull = ccpNormalize(ccpSub(bh.pos, obj->getPosition()));
+                        obj->setPosition(ccpAdd(obj->getPosition(), ccpMult(pull, 500.0f * dt)));
+                        obj->setScale(obj->getScale() * 0.96f);
+
+                        if (dist < 30.0f) {
+                            destroyOrFlingObject(obj, bh.pos, false);
+                        }
+                    }
+                }
+            }
+
+            if (bh.timer <= 0.0f) {
+                FMODAudioEngine::sharedEngine()->playEffect("explode_11.ogg");
+                spawnExplosion(bh.pos, ccc4f(0.5f, 0.0f, 1.0f, 1.0f));
+                bh.sprite->removeFromParent();
+                m_fields->blackHoles.erase(m_fields->blackHoles.begin() + i);
+            }
+        }
+    }
+};
+
+class $modify(UILayer) {
+    void keyDown(enumKeyCodes key) {
+        UILayer::keyDown(key);
+
+        if (auto* pl = static_cast<GodModePlayLayer*>(PlayLayer::get())) {
+            if (key == enumKeyCodes::KEY_L) pl->fireBullet();
+            if (key == enumKeyCodes::KEY_K) pl->toggleGiant();
+            if (key == enumKeyCodes::KEY_J) pl->spawnBlackHole();
+        }
+    }
 };
